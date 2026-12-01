@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.15] - Unreleased
 
+### Fixed
+- **Continuing after a spoken Backspace**
+  - Fixed an intermittent capital letter in the middle of a sentence when an editor takes a moment to report that its period was deleted.
+
 ---
 
 ## [1.0.14] - 2026-11-16

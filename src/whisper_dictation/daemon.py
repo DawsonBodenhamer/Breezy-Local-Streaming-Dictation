@@ -889,6 +889,7 @@ class DictationDaemon:
         self._capitalize_new_paragraphs = config.formatting.capitalize_new_paragraphs
         self._capitalize_new_lines = config.formatting.capitalize_new_lines
         self._pending_spoken_boundary = "none"
+        self._check_boundary_after_backspace = False
         runtime_config_path = os.environ.get("BREEZY_DICTATION_CONFIG_FILE") or os.environ.get(
             "BREEZY_LOCAL_DICTATION_CONFIG_FILE"
         )
@@ -1296,9 +1297,28 @@ class DictationDaemon:
         original_identity = _target_identity(initial_context.target)
         context = initial_context
         for index, segment in enumerate(segments):
+            acquired = None
             if index:
                 acquired = self._acquire_target()
                 context = acquired.context
+            with self._lock:
+                after_backspace = self._check_boundary_after_backspace
+                self._check_boundary_after_backspace = False
+            target_before_retry = context.target
+            if after_backspace:
+                # SendInput can finish before the editor exposes the new caret.
+                # Retry only a sentence boundary that would capitalize the next word.
+                for delay in (0.025, 0.050):
+                    if (
+                        classify_casing_context(context) != "sentence"
+                        or context.target != target_before_retry
+                        or _target_binding_changed(original_identity, _target_identity(context.target))
+                    ):
+                        break
+                    time.sleep(delay)
+                    acquired = self._acquire_target()
+                    context = acquired.context
+            if acquired is not None:
                 if not context.injection_allowed:
                     self._reset_number_normalizer()
                     self._discard_manual_line_break()
@@ -1311,7 +1331,9 @@ class DictationDaemon:
                     self._record_outcome(OUTCOME_FOCUS_REJECTED)
                     _log_utterance_outcome(OUTCOME_FOCUS_REJECTED, boundary)
                     return
-                if _target_binding_changed(original_identity, _target_identity(context.target)):
+                if context.target != target_before_retry or _target_binding_changed(
+                    original_identity, _target_identity(context.target)
+                ):
                     self._reset_number_normalizer()
                     self._discard_manual_line_break()
                     self._record_outcome(OUTCOME_FOCUS_CHANGED)
@@ -1381,6 +1403,7 @@ class DictationDaemon:
                 with self._lock:
                     self._target_injection_session = None
                     self._pending_spoken_boundary = "none"
+                    self._check_boundary_after_backspace = True
             elif action == "spacebar":
                 for _ in range(count):
                     send_spacebar(caret_context.target)
@@ -1414,6 +1437,7 @@ class DictationDaemon:
             self._target_injection_session = None
             self._pending_spoken_boundary = "none"
             self._finalization_pending = False
+            self._check_boundary_after_backspace = False
             outcome_counts = dict(self._outcome_counts)
             self._outcome_counts = {}
         vad = getattr(self, "_vad", None)
