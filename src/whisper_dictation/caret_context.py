@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PureWindowsPath
 from typing import Any, Callable
 
@@ -466,6 +466,13 @@ def _is_focused_writable_edit_control(control: Any, auto: Any) -> bool:
         ):
             return True
 
+        # Editable comboboxes (e.g. ARIA role="combobox" chat composers with
+        # @-mention or /-command popups) expose TextPattern when writable.
+        # Non-editable dropdowns lack TextPattern or fail the explicit
+        # writable selection/read-only checks in get_caret_context().
+        if control.ControlType == getattr(auto.ControlType, "ComboBoxControl", None):
+            return _get_pattern(control, auto.PatternId.TextPattern) is not None
+
         # Some rich-text editors expose their editing surface as a group.
         # Recognize editor markers here; the caller still requires an
         # explicitly writable text selection before allowing any input.
@@ -600,7 +607,7 @@ def get_caret_context() -> CaretContext:
 
         with auto.UIAutomationInitializerInThread():
             control = auto.GetFocusedControl()
-            if control is None or not _is_focused_writable_edit_control(control, auto):
+            if control is None:
                 return CaretContext(
                     injection_allowed=is_allowlisted_unavailable_context_target(
                         executable_name,
@@ -610,6 +617,7 @@ def get_caret_context() -> CaretContext:
                         foreground_executable=executable_name,
                         foreground_window_class=window_class,
                         top_level_hwnd=top_level_hwnd,
+                        error="no_focused_control",
                     ),
                 )
 
@@ -624,6 +632,14 @@ def get_caret_context() -> CaretContext:
                 value_pattern,
                 top_level_hwnd=top_level_hwnd,
             )
+            if not _is_focused_writable_edit_control(control, auto):
+                return CaretContext(
+                    injection_allowed=is_allowlisted_unavailable_context_target(
+                        executable_name,
+                        window_class,
+                    ),
+                    target=replace(target, error="ineligible_control"),
+                )
             if pattern is None and value_pattern is not None:
                 context = _value_pattern_context(control, value_pattern)
                 return CaretContext(
@@ -644,22 +660,78 @@ def get_caret_context() -> CaretContext:
                         executable_name,
                         window_class,
                     ),
-                    target=target,
+                    target=replace(target, error="no_text_or_value_pattern"),
                 )
+
+            is_edit_control = control.ControlType == getattr(
+                auto.ControlType, "EditControl", None
+            )
+            value_pattern_writable = False
+            if value_pattern is not None:
+                try:
+                    vp_read_only = value_pattern.IsReadOnly
+                    value_pattern_writable = (
+                        isinstance(vp_read_only, (bool, int)) and not vp_read_only
+                    )
+                except Exception:
+                    value_pattern_writable = False
 
             selections = pattern.GetSelection()
             if len(selections) != 1:
-                return CaretContext(target=target)
+                if is_edit_control and value_pattern_writable:
+                    context = _value_pattern_context(control, value_pattern)
+                    return CaretContext(
+                        available=context.available,
+                        injection_allowed=context.injection_allowed,
+                        document_text=context.document_text,
+                        line_text=context.line_text,
+                        selection_text=context.selection_text,
+                        before_char=context.before_char,
+                        after_char=context.after_char,
+                        preceding_line_breaks=context.preceding_line_breaks,
+                        preceding_text=context.preceding_text,
+                        target=target,
+                    )
+                return CaretContext(
+                    target=replace(target, error=f"selection_count={len(selections)}")
+                )
             selection = selections[0]
             selection_text = selection.GetText(-1)
             read_only = selection.GetAttributeValue(
                 auto.TextAttributeId.IsReadOnlyAttribute,
             )
-            if control.ControlType == getattr(auto.ControlType, "GroupControl", None):
+            if control.ControlType in (
+                getattr(auto.ControlType, "GroupControl", None),
+                getattr(auto.ControlType, "ComboBoxControl", None),
+            ):
                 if not isinstance(read_only, (bool, int)) or read_only != 0:
-                    return CaretContext(target=target)
-            elif bool(read_only):
-                return CaretContext(target=target)
+                    reason = (
+                        f"strict_read_only={read_only}"
+                        if isinstance(read_only, (bool, int))
+                        else f"strict_read_only_sentinel:{type(read_only).__name__}"
+                    )
+                    return CaretContext(target=replace(target, error=reason))
+                if (
+                    control.ControlType
+                    == getattr(auto.ControlType, "ComboBoxControl", None)
+                    and value_pattern is not None
+                    and not value_pattern_writable
+                ):
+                    return CaretContext(
+                        target=replace(target, error="combobox_value_read_only")
+                    )
+            elif isinstance(read_only, (bool, int)):
+                if bool(read_only):
+                    return CaretContext(
+                        target=replace(target, error=f"text_read_only={read_only}")
+                    )
+            elif not (is_edit_control and value_pattern_writable):
+                return CaretContext(
+                    target=replace(
+                        target,
+                        error=f"text_read_only_sentinel:{type(read_only).__name__}",
+                    )
+                )
 
             document_text = pattern.DocumentRange.GetText(-1)
             line = selection.Clone()

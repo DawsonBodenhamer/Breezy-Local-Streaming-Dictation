@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.16] - Unreleased
 
+### Fixed
+- **Dictating into Antigravity 2.0's chat box**
+  - Fixed dictation being ignored in Antigravity 2.0's chat box. Even though it works like Codex's composer, its `@` mention and `/` command suggestions make Windows report it as a dropdown-style input rather than a standard text field; Breezy now recognizes editable inputs of that kind with full context-aware capitalization and spacing, while still blocking read-only menus and dropdowns.
+- **Intermittent skipped dictation in Obsidian**
+  - Fixed a focus check that could occasionally refuse to type into an active Obsidian note—such as next to bullet points—when the editor briefly reported an unclear selection or formatting state.
+
 ---
 
 ## [1.0.15] - 2026-12-01
