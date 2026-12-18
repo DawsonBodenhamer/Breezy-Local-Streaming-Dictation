@@ -7,7 +7,11 @@ import sys
 import threading
 import time
 
-from .caret_context import FocusedControlDiagnostic, get_focused_control_diagnostic
+from .caret_context import (
+    FocusedControlDiagnostic,
+    get_focused_control_diagnostic,
+    is_docs_keyboard_proxy,
+)
 
 log = logging.getLogger(__name__)
 _typing_lock = threading.Lock()
@@ -258,6 +262,15 @@ def _spacebar_windows() -> None:
     _send_virtual_key_windows(0x20)
 
 
+def _dispatch_target(expected: FocusedControlDiagnostic | None) -> FocusedControlDiagnostic:
+    # A switch from Docs to another field may keep the same browser HWND.
+    proxy = expected is not None and is_docs_keyboard_proxy(expected)
+    current = get_focused_control_diagnostic(collect_ancestors=proxy)
+    if proxy and not is_docs_keyboard_proxy(current):
+        raise RuntimeError("Google Docs input lost focus before injection")
+    return current
+
+
 def type_text(
     text: str,
     expected_target: FocusedControlDiagnostic | None = None,
@@ -269,12 +282,7 @@ def type_text(
     with _typing_lock:
         if sys.platform == "win32":
             safety_started = time.monotonic()
-            # The final safety snapshot never reads ancestor classes, so it
-            # skips the parent walk that only the Photoshop layer-name
-            # discriminator needs.
-            current_target = get_focused_control_diagnostic(
-                collect_ancestors=False
-            )
+            current_target = _dispatch_target(expected_target)
             safety_ms = (time.monotonic() - safety_started) * 1000.0
             expected_notepad = (
                 expected_target is not None
@@ -362,9 +370,7 @@ def send_backspace(
     with _typing_lock:
         if sys.platform == "win32":
             safety_started = time.monotonic()
-            current_target = get_focused_control_diagnostic(
-                collect_ancestors=False
-            )
+            current_target = _dispatch_target(expected_target)
             safety_ms = (time.monotonic() - safety_started) * 1000.0
             expected_notepad = (
                 expected_target is not None
@@ -430,9 +436,7 @@ def send_spacebar(
     with _typing_lock:
         if sys.platform == "win32":
             safety_started = time.monotonic()
-            current_target = get_focused_control_diagnostic(
-                collect_ancestors=False
-            )
+            current_target = _dispatch_target(expected_target)
             safety_ms = (time.monotonic() - safety_started) * 1000.0
             expected_notepad = (
                 expected_target is not None

@@ -454,12 +454,30 @@ def get_focused_control_diagnostic(
         )
 
 
-def _is_focused_writable_edit_control(control: Any, auto: Any) -> bool:
+def is_docs_keyboard_proxy(target: FocusedControlDiagnostic) -> bool:
+    """Docs routes keystrokes through a focused edit in an offscreen frame."""
+    classes = target.ancestor_classes
+    return (
+        target.is_offscreen is True
+        and target.has_keyboard_focus is True
+        and target.is_enabled is True
+        and target.control_type == "EditControl"
+        and target.foreground_window_class.casefold() == "chrome_widgetwin_1"
+        and target.foreground_executable.casefold() in {"brave.exe", "chrome.exe", "msedge.exe"}
+        and target.text_pattern and target.value_pattern and target.read_only is False
+        and any(
+            "docs-texteventtarget-iframe" in frame.split() and "docs-gm" in body.split()
+            for frame, body in zip(classes, classes[1:])
+        )
+    )
+
+
+def _is_focused_writable_edit_control(control: Any, auto: Any, target: FocusedControlDiagnostic) -> bool:
     try:
         if not control.HasKeyboardFocus or not control.IsEnabled:
             return False
         if control.IsOffscreen:
-            return False
+            return is_docs_keyboard_proxy(target)
         if control.ControlType in (
             auto.ControlType.EditControl,
             auto.ControlType.DocumentControl,
@@ -632,7 +650,7 @@ def get_caret_context() -> CaretContext:
                 value_pattern,
                 top_level_hwnd=top_level_hwnd,
             )
-            if not _is_focused_writable_edit_control(control, auto):
+            if not _is_focused_writable_edit_control(control, auto, target):
                 return CaretContext(
                     injection_allowed=is_allowlisted_unavailable_context_target(
                         executable_name,
@@ -677,6 +695,18 @@ def get_caret_context() -> CaretContext:
                     value_pattern_writable = False
 
             selections = pattern.GetSelection()
+            if target.is_offscreen:
+                # The hidden input buffers events. Its contents and caret do
+                # not represent the visible document or its selection.
+                if not value_pattern_writable or len(selections) > 1:
+                    return CaretContext(target=replace(target, error="invalid_proxy"))
+                if selections:
+                    read_only = selections[0].GetAttributeValue(
+                        auto.TextAttributeId.IsReadOnlyAttribute,
+                    )
+                    if isinstance(read_only, (bool, int)) and read_only:
+                        return CaretContext(target=replace(target, error="proxy_read_only"))
+                return CaretContext(injection_allowed=True, target=target)
             if len(selections) != 1:
                 if is_edit_control and value_pattern_writable:
                     context = _value_pattern_context(control, value_pattern)
