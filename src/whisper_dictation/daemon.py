@@ -274,6 +274,12 @@ _DEFAULT_FORMATTING_TIMEOUT_S = 2.0
 _DEFAULT_NUMBER_FLUSH_TIMEOUT_S = 0.1
 _FOCUS_CHANGE_NOTIFY_INTERVAL_S = 10.0
 _TARGET_IDENTITY_UNBOUND = object()
+_ISOLATED_NOISE_TRANSCRIPT = re.compile(
+    r"(?:(?P<repeated>cough|mm-hmm)(?:[\s,.!?…]+(?P=repeated))+"
+    r"|g?r{6,}|m{2,}-m{4,})[,.!?…]*",
+    re.IGNORECASE,
+)
+_HUMMING_SYLLABLE_SEPARATOR = re.compile(r"[\s,.!?…]+")
 
 # One categorical outcome is recorded for every recognized utterance; the
 # category values are privacy-safe and never carry dictated or document text.
@@ -368,6 +374,23 @@ def _is_prose_protected(text: str, start: int, end: int) -> bool:
             if m.start() <= start and end <= m.end():
                 return True
     return False
+
+
+def _is_isolated_noise_transcript(text: str) -> bool:
+    """Recognize noise patterns only when they account for the entire transcript."""
+    text = text.strip()
+    if _ISOLATED_NOISE_TRANSCRIPT.fullmatch(text):
+        return True
+
+    syllables = _HUMMING_SYLLABLE_SEPARATOR.split(text.casefold().rstrip(",.!?…"))
+    has_sustained_hum = False
+    for syllable in syllables:
+        if syllable in ("ooh", "hmm"):
+            continue
+        if len(syllable) < 8 or syllable.strip("m"):
+            return False
+        has_sustained_hum = True
+    return has_sustained_hum or len(syllables) >= 3
 
 
 def parse_spoken_segments(text: str) -> list[SpokenSegment]:
@@ -1868,6 +1891,9 @@ class DictationDaemon:
             text = guard_pathological_decoder_output(
                 self._remove_prompt_leak(raw_text)
             )
+            # Match the whole VAD utterance so words and identifiers in speech survive.
+            if self.streaming and _is_isolated_noise_transcript(text):
+                text = ""
             segments = parse_spoken_segments(text)
             if not segments:
                 self._record_outcome(OUTCOME_EMPTY_RECOGNITION)
