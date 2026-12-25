@@ -276,7 +276,7 @@ _FOCUS_CHANGE_NOTIFY_INTERVAL_S = 10.0
 _TARGET_IDENTITY_UNBOUND = object()
 _ISOLATED_NOISE_TRANSCRIPT = re.compile(
     r"(?:(?P<repeated>cough|mm-hmm)(?:[\s,.!?…]+(?P=repeated))+"
-    r"|g?r{6,}|m{2,}-m{4,})[,.!?…]*",
+    r"|g?r{6,}|m{2,}-m{4,}|(?:r{3,}[\s,.!?…]+)?r{5,}t)[,.!?…]*",
     re.IGNORECASE,
 )
 _HUMMING_SYLLABLE_SEPARATOR = re.compile(r"[\s,.!?…]+")
