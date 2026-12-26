@@ -13,6 +13,7 @@ log = logging.getLogger(__name__)
 
 _EDITOR_MARKERS = str.maketrans("", "", "\u200b\u200c\u200d\ufeff\ufffc")
 _CARET_PREFIX_CHARS = 64
+_SHEETS_CELL_EDITOR_ID = "waffle-rich-text-editor"
 _UNAVAILABLE_CONTEXT_TARGET_ALLOWLIST = frozenset(
     {
         ("idea64.exe", "sunawtframe"),
@@ -43,6 +44,11 @@ class FocusedControlDiagnostic:
     value_pattern: bool = False
     ancestor_classes: tuple[str, ...] = ()
     error: str = ""
+    sheets_cell_editor_visible: bool = False
+
+    @property
+    def is_sheets_cell_editor(self) -> bool:
+        return self.automation_id == _SHEETS_CELL_EDITOR_ID
 
     def as_dict(self) -> dict[str, Any]:
         """Return JSON-safe metadata without reading control content."""
@@ -64,6 +70,7 @@ class FocusedControlDiagnostic:
             "value_pattern": self.value_pattern,
             "ancestor_classes": list(self.ancestor_classes),
             "error": self.error,
+            "sheets_cell_editor_visible": self.sheets_cell_editor_visible,
         }
 
 
@@ -330,6 +337,28 @@ def _control_type_name(auto: Any, control_type: int | None) -> str:
     )
 
 
+def _sheets_cell_editor_is_visible(control: Any, auto: Any) -> bool:
+    """Sheets also focuses the cell editor while it is parked outside the grid."""
+    try:
+        bounds = control.BoundingRectangle
+        if bounds.right <= bounds.left or bounds.bottom <= bounds.top:
+            return False
+        ancestor = control
+        for _ in range(8):
+            ancestor = ancestor.GetParentControl()
+            if ancestor is None:
+                break
+            if ancestor.ControlType == auto.ControlType.DocumentControl:
+                viewport = ancestor.BoundingRectangle
+                return (
+                    max(bounds.left, viewport.left) < min(bounds.right, viewport.right)
+                    and max(bounds.top, viewport.top) < min(bounds.bottom, viewport.bottom)
+                )
+    except Exception:
+        pass
+    return False
+
+
 def _focused_control_diagnostic(
     control: Any,
     auto: Any,
@@ -391,23 +420,34 @@ def _focused_control_diagnostic(
         except Exception:
             pass
 
+    automation_id = control_text("AutomationId")
+    has_keyboard_focus = control_bool("HasKeyboardFocus")
+    is_enabled = control_bool("IsEnabled")
+    is_offscreen = control_bool("IsOffscreen")
     return FocusedControlDiagnostic(
         foreground_executable=executable_name,
         foreground_window_class=window_class,
         control_type=_control_type_name(auto, control_type),
         control_type_id=control_type,
         class_name=control_text("ClassName"),
-        automation_id=control_text("AutomationId"),
-        has_keyboard_focus=control_bool("HasKeyboardFocus"),
+        automation_id=automation_id,
+        has_keyboard_focus=has_keyboard_focus,
         is_keyboard_focusable=control_bool("IsKeyboardFocusable"),
-        is_enabled=control_bool("IsEnabled"),
-        is_offscreen=control_bool("IsOffscreen"),
+        is_enabled=is_enabled,
+        is_offscreen=is_offscreen,
         read_only=read_only,
         native_window_handle=native_window_handle,
         top_level_hwnd=top_level_hwnd,
         text_pattern=text_pattern is not None,
         value_pattern=value_pattern is not None,
         ancestor_classes=tuple(ancestor_classes),
+        sheets_cell_editor_visible=(
+            automation_id == _SHEETS_CELL_EDITOR_ID
+            and has_keyboard_focus is True
+            and is_enabled is True
+            and is_offscreen is False
+            and _sheets_cell_editor_is_visible(control, auto)
+        ),
     )
 
 
@@ -650,6 +690,8 @@ def get_caret_context() -> CaretContext:
                 value_pattern,
                 top_level_hwnd=top_level_hwnd,
             )
+            if target.is_sheets_cell_editor and not target.sheets_cell_editor_visible:
+                return CaretContext(target=replace(target, error="sheets_cell_not_editing"))
             if not _is_focused_writable_edit_control(control, auto, target):
                 return CaretContext(
                     injection_allowed=is_allowlisted_unavailable_context_target(

@@ -268,6 +268,9 @@ def _dispatch_target(expected: FocusedControlDiagnostic | None) -> FocusedContro
     current = get_focused_control_diagnostic(collect_ancestors=proxy)
     if proxy and not is_docs_keyboard_proxy(current):
         raise RuntimeError("Google Docs input lost focus before injection")
+    if current.is_sheets_cell_editor or (expected is not None and expected.is_sheets_cell_editor):
+        if not current.sheets_cell_editor_visible:
+            raise RuntimeError("Google Sheets cell is no longer in edit mode")
     return current
 
 
