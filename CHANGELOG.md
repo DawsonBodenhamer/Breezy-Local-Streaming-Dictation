@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.17] - Unreleased
 
+### Fixed
+- **Accidental dictation in Google Sheets**
+  - Selecting a cell with one click keeps it unchanged while you speak. Double-click the cell to place the text cursor inside it and dictate normally.
+
 ---
 
 ## [1.0.16] - 2026-12-16
