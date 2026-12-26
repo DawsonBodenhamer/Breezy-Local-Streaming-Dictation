@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Accidental dictation in Google Sheets**
   - Selecting a cell with one click keeps it unchanged while you speak. Double-click the cell to place the text cursor inside it and dictate normally.
+- **Dictation in Google Docs**
+  - Fixed an issue that could stop Breezy from typing while you were editing a Google Doc.
+- **Stray text from microphone noise**
+  - Reduced stray letters from coughs, snorts, and nose blowing while Breezy is left listening.
 
 ---
 
